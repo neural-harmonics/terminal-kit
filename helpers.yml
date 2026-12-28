@@ -1,0 +1,30 @@
+# Include from each host's XcodeGen spec. Build using the same configuration,
+# signing identity, architecture and resolved SwiftTerm as the host.
+packages:
+  TerminalKit:
+    path: ../terminal-kit
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    exactVersion: 1.21.0
+targets:
+  TerminalDaemon:
+    type: tool
+    platform: macOS
+    sources: [Sources/TerminalDaemon]
+    dependencies:
+      - package: TerminalKit
+        product: TerminalCore
+      - package: TerminalKit
+        product: TerminalRuntime
+      - package: TerminalKit
+        product: TerminalPTY
+      - package: SwiftTerm
+  TerminalTools:
+    type: tool
+    platform: macOS
+    sources: [Sources/TerminalTools]
+    dependencies:
+      - package: TerminalKit
+        product: TerminalCore
+      - package: TerminalKit
+        product: TerminalRuntime

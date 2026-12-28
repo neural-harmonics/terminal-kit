@@ -1,0 +1,16 @@
+function __virgy_start --on-event fish_preexec
+    printf '\e]133;C\a'
+end
+function __virgy_end --on-event fish_postexec
+    printf '\e]133;D;%d\a' $status
+end
+function __virgy_prompt --on-event fish_prompt
+    printf '\e]7;file://localhost%s\a\e]133;A\a' (string replace -a '%' '%25' -- "$PWD")
+end
+if functions -q fish_prompt
+    functions -c fish_prompt __virgy_original_prompt
+    function fish_prompt
+        __virgy_original_prompt
+        printf '\e]133;B\a'
+    end
+end

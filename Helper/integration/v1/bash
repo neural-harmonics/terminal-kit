@@ -1,0 +1,30 @@
+# Virgy shell integration v1. Keep the user's existing interactive setup.
+[[ -r ~/.bashrc ]] && source ~/.bashrc
+[[ -z $(trap -p DEBUG) ]] || return 0
+__virgy_ready=
+__virgy_running=
+__virgy_preexec() {
+    if [[ $__virgy_ready && $BASH_COMMAND != __virgy_prompt* ]]; then
+        __virgy_ready=
+        __virgy_running=1
+        printf '\033]133;C\007'
+    fi
+}
+__virgy_prompt() {
+    local result=$?
+    __virgy_ready=
+    if [[ $__virgy_running ]]; then printf '\033]133;D;%d\007' "$result"; fi
+    __virgy_running=
+    printf '\033]7;file://localhost%s\007\033]133;A\007' "${PWD//%/%25}"
+    return "$result"
+}
+__virgy_arm() {
+    [[ $PS1 == *'\[\e]133;B\a\]' ]] || PS1+='\[\e]133;B\a\]'
+    __virgy_ready=1
+}
+if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
+    PROMPT_COMMAND=(__virgy_prompt "${PROMPT_COMMAND[@]}" __virgy_arm)
+else
+    PROMPT_COMMAND=$'__virgy_prompt\n'"${PROMPT_COMMAND-}"$'\n__virgy_arm'
+fi
+trap '__virgy_preexec' DEBUG
