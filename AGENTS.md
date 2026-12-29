@@ -14,4 +14,14 @@ Use full Xcode with Metal. Virgy also needs Go. Run `swift test` here and `pytho
 
 ## Commits and pushes
 
-Check Git status before and after work. Preserve the current branch and unrelated edits. Use Conventional Commits and keep commits local unless a push is explicitly authorized. Read each affected sibling's `AGENTS.md` before editing it. For coordinated commits and pushes, read `../nh-deployment/AGENTS.md` and `../nh-deployment/.agents/skills/nh-project-git/SKILL.md`. Verify required Agent Providers changes remotely first. Push Terminal Kit and verify its full remote SHA before advancing NH-UI or either app.
+Read `../nh-deployment/AGENTS.md` and `../nh-deployment/.agents/skills/nh-project-git/SKILL.md` for coordinated development. Check Git status before and after work.
+
+## Required development workflow
+
+1. Check status, branch, remotes and open PRs first. For every new task automatically create a short-lived branch from current `origin/main` before editing. Use `feature/`, `fix/`, `release/`, `refactor/`, `docs/`, `chore/` or `hotfix/` followed by a lowercase slug. Continue an existing branch only for the same task. Preserve unrelated changes and use a separate worktree when needed.
+2. Never work, commit or push directly on `main`, including emergency fixes. Never bypass hooks, disable protection or force-push. Keep changes focused and use Conventional Commits. Run the repository checks and review changes for sensitive or unintended content.
+3. Keep commits local until the owner requests a push. That request includes publishing the topic branch and opening or updating its PR into `main`. Describe the change, affected repositories, verification evidence, dependency changes and deployment impact. Watch the GitHub Actions checks and report failures or skipped tests.
+4. Require the current PR build and tests to pass against up-to-date main, resolve conversations and clear conflicts. Missing, skipped, cancelled, stale or unavailable checks block merging. A push never approves a merge, deployment or release. Only squash merge through GitHub after the owner explicitly approves that PR and revision. Recheck after every change. Preserve branches with outstanding work.
+5. Merge dependency PRs first, then update consumers with the actual merged commit IDs. Never pin an unmerged topic in an application PR. Use the hub's `./nh console` Development view or `./nh pr` commands when available. Read affected repositories' instructions before cross-repository work.
+
+Required GitHub check: `NH terminal-kit build and test`. Run Swift package tests and build public Caronte with this candidate. Verify private Virgy separately in its dependency-update PR.
