@@ -9,9 +9,12 @@ permissions:
 jobs:
   verify:
     name: NH terminal-kit build and test
-    runs-on: xcode-27
+    runs-on: self-hosted
     timeout-minutes: 60
     steps:
+      - name: Reject fork code on the local runner
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           path: terminal-kit
@@ -30,6 +33,10 @@ jobs:
             if [[ "$repo" == terminal-kit ]]; then continue; fi
             sha=$(jq -er --arg repo "$repo" '.dependencies[$repo].revision' caronte/Dependencies.lock)
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            # A persistent runner may still have a checkout from a different lock.
+            if [[ -e "$repo" || -L "$repo" ]]; then
+              mv "$repo" "$(mktemp -d "$RUNNER_TEMP/previous.XXXXXXXX")/"
+            fi
             git init -q "$repo"
             git -C "$repo" fetch --no-tags --depth=1 "https://github.com/neural-harmonics/$repo.git" "$sha"
             git -C "$repo" checkout -q --detach FETCH_HEAD
