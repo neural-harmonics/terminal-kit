@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import SwiftTerm
 import MetalKit
 import AgentProviders
@@ -15,7 +16,37 @@ import TerminalUI
     }
     @Published public var alternate = false
     @Published public var showAgent = false
-    @Published public var agentHeight:CGFloat = 300
+    @Published public var agentLayout = TerminalAgentLayout()
+    public var agentHeight: CGFloat {
+        get { agentLayout.height }
+        set { agentLayout.height = newValue }
+    }
+
+    let blockedInput = PassthroughSubject<Void, Never>()
+
+    func discardManualInput() {
+        pendingInput.removeAll()
+        guard let shell = view as? ShellView else { return }
+        if shell.window?.firstResponder === shell { shell.inputContext?.discardMarkedText() }
+        shell.unmarkText()
+    }
+
+    func blockManualInput() -> Bool {
+        guard agent.running else { return false }
+        blockedInput.send()
+        return true
+    }
+
+    public func takeControl() {
+        guard agent.running else { return }
+        discardManualInput()
+        agent.stop("Keyboard control returned to you.")
+        if let shell = view as? ShellView {
+            shell.focused()
+            shell.window?.makeFirstResponder(shell)
+        }
+    }
+
     public func toggleAgent() {
         showAgent.toggle()
         if !showAgent, let view { view.window?.makeFirstResponder(view) }
@@ -300,7 +331,7 @@ import TerminalUI
                 // checkpoint grid. Reveal only the final, correctly sized frame.
                 finishReplay()
                 if !pendingInput.isEmpty {
-                    command("input",pendingInput.base64EncodedString())
+                    if !agent.running { command("input",pendingInput.base64EncodedString()) }
                     pendingInput.removeAll()
                 }
             }
@@ -375,10 +406,11 @@ import TerminalUI
         public let provider:String
         public let modelID:String
         public let effort:String?
-        public let height:CGFloat
+        public let layout: TerminalAgentLayout
+        public var height: CGFloat { layout.height }
     }
     private func composerDraft(_ question:String) -> AgentDraft {
-        AgentDraft(question:question,provider:agent.provider,modelID:agent.modelID,effort:agent.effort,height:agentHeight)
+        AgentDraft(question:question,provider:agent.provider,modelID:agent.modelID,effort:agent.effort,layout:agentLayout)
     }
     public var agentDraftForReload:AgentDraft? {
         guard let restartDraft else { return nil }
@@ -391,7 +423,7 @@ import TerminalUI
         agent.modelID = draft.modelID
         agent.effort = draft.effort
         agent.request = draft.question
-        agentHeight = draft.height
+        agentLayout = draft.layout
         showAgent = true
     }
     private func finishAgentRestartIfReady() {
@@ -447,9 +479,11 @@ import TerminalUI
         }
     }
     public func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        guard !feeding, !expired else { return }
+        // All manual writes, including paste, drops and control sequences, converge here.
+        // Approved agent writes use sendAgent and keep their own lease and cursor checks.
+        guard !feeding, !expired, !data.isEmpty, !blockManualInput() else { return }
         if let offer = agent.restartOffer { agent.cancelRestart(offer.id) }
-        if agent.running || agent.paused { agent.stop("Keyboard control returned to you.") }
+        if agent.paused { agent.stop("Keyboard control returned to you.") }
         legacyCommand = nil
         legacyPrompt = false
         if daemonReadiness == .ready { daemonReadiness = .editing }

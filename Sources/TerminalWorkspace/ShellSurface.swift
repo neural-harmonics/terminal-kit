@@ -85,6 +85,26 @@ public final class ShellView: TerminalView, TerminalAgentKeyTarget {
         }
         super.cursorStyleChanged(source:source,newStyle:newStyle)
     }
+    // Prevent an IME from retaining protected text and committing it after the run ends.
+    public override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        if (terminalDelegate as? ShellConnection)?.blockManualInput() == true {
+            inputContext?.discardMarkedText()
+            unmarkText()
+            return
+        }
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
+    public override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard (terminalDelegate as? ShellConnection)?.blockManualInput() != true else { return }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    public override func paste(_ sender: Any) {
+        guard (terminalDelegate as? ShellConnection)?.blockManualInput() != true else { return }
+        super.paste(sender)
+    }
+
     public override func mouseDown(with event:NSEvent) {
         // The Metal subview may forward a click without moving first responder.
         if let window, window.firstResponder === self || window.makeFirstResponder(self) {

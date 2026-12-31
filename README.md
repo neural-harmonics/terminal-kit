@@ -16,6 +16,12 @@ For a direct-only build like Caronte, use `sh ../terminal-kit/embed.sh --local-o
 
 Supply a `ShellConfiguration` with a private record directory. Retain one `PaneRuntime` per pane ID when changing the split tree. Attach a `ShellSurface` before connecting to receive initial replay. For a background local start, call `ShellSurface.prepareView()` with the retained runtime before connecting with `freshOnly: true`. The first mount reuses the emulator and its history. Disconnect on final disposal of the client. Only an explicit user action should stop or restart a shell. Never retry unconfirmed agent input.
 
+## Terminal Agent
+
+Wrap the existing shell and its overlays in `TerminalAgentDock`. Bind `saved` to the pane’s optional `TerminalPaneState.agentLayout` and pass the supplied placement binding into `TerminalAgentBar`. Render `TerminalAgentBadge(link:)` in the pane toolbar even when the conversation is hidden. The dock keeps the shell mounted while resizing. Each pane remembers its preferred side, width and bottom height. A pane narrower than 660 points temporarily uses the bottom.
+
+Manual input goes through `ShellConnection.send(source:data:)`. The connection discards input during a running request, including approval and limit waits. `takeControl()` stops the request and focuses its shell. Typing while paused ends the paused request and sends the input. Approved agent writes continue to use the separate cursor and lease checks in `sendAgent`. Do not store the lock in a saved layout.
+
 ## Inline command history
 
 Apply `.inlineCommandHistory(link:style:enabled:cacheLargeResults:focus:)` to the shell surface, before the Find overlay. Pass the pane’s resolved style and a closure that focuses the live shell. For background panes call `link.configureCommandHistory(enabled:scrollback:cacheLargeResults:)` before connecting and when preferences change. The feature is opt-in. Hosts keep their own preferences.
