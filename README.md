@@ -16,6 +16,16 @@ For a direct-only build like Caronte, use `sh ../terminal-kit/embed.sh --local-o
 
 Supply a `ShellConfiguration` with a private record directory. Retain one `PaneRuntime` per pane ID when changing the split tree. Attach a `ShellSurface` before connecting to receive initial replay. For a background local start, call `ShellSurface.prepareView()` with the retained runtime before connecting with `freshOnly: true`. The first mount reuses the emulator and its history. Disconnect on final disposal of the client. Only an explicit user action should stop or restart a shell. Never retry unconfirmed agent input.
 
+## Inline command history
+
+Apply `.inlineCommandHistory(link:style:enabled:cacheLargeResults:focus:)` to the shell surface, before the Find overlay. Pass the pane’s resolved style and a closure that focuses the live shell. For background panes call `link.configureCommandHistory(enabled:scrollback:cacheLargeResults:)` before connecting and when preferences change. The feature is opt-in. Hosts keep their own preferences.
+
+The connection owns the history. A result opens on completion. The current header stays at the top until the next header pushes it away. A block folds when it passes entirely above the viewport, including after manual reopening. Scrolling back to earlier output preserves the disclosure state of newer blocks below the viewport. The scroll range and origin adjust together while the shell keeps its real terminal dimensions.
+
+Live retention follows the line budget independently of the 24 results used for daemon replay. The optional temporary cache holds encrypted result text and styling in unlinked files with an in-memory key. It is discarded on eviction or disconnect. No saved shell configuration or wire format changes are needed.
+
+## Verification
+
 Run on a Mac with full Xcode and Metal installed.
 
 ```sh
