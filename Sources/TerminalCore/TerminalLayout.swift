@@ -34,6 +34,23 @@ public indirect enum TerminalTree: Codable, Equatable {
     }
 }
 
+public enum TerminalAgentPlacement: String, Codable, CaseIterable {
+    case left, right, bottom
+}
+
+/// Preferences only. Effective sizes and input ownership belong to the live pane.
+public struct TerminalAgentLayout: Codable, Equatable {
+    public var placement: TerminalAgentPlacement
+    public var width: CGFloat
+    public var height: CGFloat
+
+    public init(placement: TerminalAgentPlacement = .bottom, width: CGFloat = 360, height: CGFloat = 300) {
+        self.placement = placement
+        self.width = width
+        self.height = height
+    }
+}
+
 // Legacy leaves use the terminal UUID as both configuration and session ID.
 // Additional leaves reference that configuration and have their own daemon ID.
 public struct TerminalPaneState: Codable, Equatable {
@@ -48,6 +65,7 @@ public struct TerminalPaneState: Codable, Equatable {
     public var directory: String?
     public var profile: UUID?
     public var zoom = 0
+    public var agentLayout: TerminalAgentLayout?
 }
 
 public struct TerminalLayout: Codable, Identifiable, Equatable {

@@ -23,7 +23,7 @@ public struct TerminalAgentStyle {
 }
 
 #if DEBUG
-private struct TerminalActionMarker: NSViewRepresentable {
+struct TerminalActionMarker: NSViewRepresentable {
     let identifier: String
     final class Marker:NSView {
         override func hitTest(_ point:NSPoint) -> NSView? { nil }
@@ -32,34 +32,6 @@ private struct TerminalActionMarker: NSViewRepresentable {
     func updateNSView(_ view:Marker,context:Context) { view.identifier = .init(identifier) }
 }
 #endif
-
-// Measure in the window because resizing moves the divider under the pointer.
-private struct TerminalAgentDivider:NSViewRepresentable {
-    let height:CGFloat
-    let resize:(CGFloat) -> Void
-    func makeNSView(context:Context) -> Handle {
-        let handle = Handle()
-        handle.identifier = .init("terminal-agent-divider")
-        return handle
-    }
-    func updateNSView(_ view:Handle,context:Context) {
-        view.height = height
-        view.resize = resize
-    }
-
-    final class Handle:NSView {
-        var height:CGFloat = 0
-        var resize:((CGFloat) -> Void)?
-        private var start:CGFloat?
-        override func resetCursorRects() { addCursorRect(bounds,cursor:.resizeUpDown) }
-        override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
-        override func mouseDown(with event:NSEvent) { start = height-event.locationInWindow.y }
-        override func mouseDragged(with event:NSEvent) {
-            if let start { resize?(start+event.locationInWindow.y) }
-        }
-        override func mouseUp(with event:NSEvent) { start = nil }
-    }
-}
 
 private extension TerminalReadiness {
     var label:String { rawValue.capitalized }
@@ -115,11 +87,13 @@ private struct TerminalAgentPanel:NSViewRepresentable {
 
 public struct TerminalAgentBar: View {
     public init(link: ShellConnection, maximum: CGFloat, runsStartupCommand: Bool,
-                style: TerminalAgentStyle = TerminalAgentStyle(), path: @escaping (String) -> String?,
+                style: TerminalAgentStyle = TerminalAgentStyle(), placement: Binding<TerminalAgentPlacement>? = nil,
+                path: @escaping (String) -> String?,
                 options: @escaping () -> AnyView, restart: @escaping (UUID) -> Void) {
         self.link = link
         self.agent = link.agent
         self.maximum = maximum
+        self.placement = placement
         self.runsStartupCommand = runsStartupCommand
         self.style = style
         self.path = path
@@ -132,6 +106,7 @@ public struct TerminalAgentBar: View {
     let path: (String) -> String?
     let options: () -> AnyView
     let maximum:CGFloat
+    let placement: Binding<TerminalAgentPlacement>?
     let runsStartupCommand:Bool
     let restart:(UUID) -> Void
     @State private var choosing = false
@@ -140,19 +115,14 @@ public struct TerminalAgentBar: View {
 
     private var minimum:CGFloat { min(maximum,150) }
     private var stopping:Bool { link.status == "Stopping" && link.issue.isEmpty }
-    private var height:CGFloat { min(maximum,max(minimum,link.agentHeight)) }
+    private var height:CGFloat? { placement == nil ? min(maximum,max(minimum,link.agentHeight)) : nil }
     private func resize(_ value:CGFloat) { link.agentHeight = min(maximum,max(minimum,value)) }
 
     public var panel:some View { TerminalAgentPanel(bar:self).frame(height:height) }
 
     public var body:some View {
         VStack(alignment:.leading,spacing:5) {
-            TerminalAgentDivider(height:height,resize:resize)
-                .frame(height:8)
-                .background { Rectangle().fill(style.rim).frame(height:1) }
-                .accessibilityLabel("Conversation height")
-                .accessibilityAdjustableAction { resize(height+($0 == .increment ? 30 : -30)) }
-                .help("Drag to resize the conversation")
+            if let height { AgentDivider(extent: height, resize: resize) }
             header.padding(.horizontal,8)
             transcript
             if stopping {
@@ -223,6 +193,23 @@ public struct TerminalAgentBar: View {
                 .background(TerminalActionMarker(identifier:"terminal-agent-permissions"))
                 #endif
                 .popover(isPresented:$showingPermissions) { TerminalPermissions(style:style, agent:agent) }
+            if let placement {
+                Menu {
+                    Picker("Panel position", selection: placement) {
+                        Label("Dock Left", systemImage: "sidebar.left").tag(TerminalAgentPlacement.left)
+                        Label("Dock Right", systemImage: "sidebar.right").tag(TerminalAgentPlacement.right)
+                        Label("Dock Bottom", systemImage: "rectangle.bottomthird.inset.filled").tag(TerminalAgentPlacement.bottom)
+                    }.pickerStyle(.inline)
+                } label: {
+                    Image(systemName: "rectangle.split.2x1")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Agent panel position")
+                .help("Dock the agent to the left, right or bottom. Narrow panes use the bottom.")
+                #if DEBUG
+                .background(TerminalActionMarker(identifier:"terminal-agent-placement"))
+                #endif
+            }
             Button("Hide",systemImage:"chevron.down") { link.toggleAgent() }.labelStyle(.iconOnly).help("Hide Terminal Agent")
         }
     }

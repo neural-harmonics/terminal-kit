@@ -213,6 +213,8 @@ extension ShellConnection {
     private var process:Process?
     private var job:Task<Void,Never>?
     private var token = UUID()
+    // Bind the takeover popover to this request, even if the next one starts immediately.
+    var controlID: UUID? { running ? token : nil }
     private var screenRequested = false
     private var attachedScreen:String?
     private var calling = false
@@ -441,7 +443,7 @@ extension ShellConnection {
             status = "Connect the pane first."
             return
         }
-        if paused { resume(); return }
+        if paused { resume(); link.discardManualInput(); return }
         guard let path, registry.names.contains(provider) else {
             status = "Install or select an available provider."
             return
@@ -463,6 +465,7 @@ extension ShellConnection {
         token = runID
         status = ""
         running = true
+        link.discardManualInput()
         updateClock()
         job = Task { [weak self,weak link] in
             guard let self else { return }
