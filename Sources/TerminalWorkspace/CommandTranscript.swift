@@ -27,8 +27,8 @@ struct CommandRun: Codable {
 
     // SwiftTerm's Attribute.empty uses an inverted background. Replayed
     // plain text needs the terminal's normal foreground and background.
-    init(plain text: String) {
-        foreground = .normal
+    init(plain text: String, foreground: CommandInk = .normal) {
+        self.foreground = foreground
         background = .normal
         flags = 0
         self.text = text
@@ -297,7 +297,7 @@ private final class CachedOutput {
         if let key { tail.store(using: key) }
     }
 
-    func clear() {
+    func clear(keepingPrompt: Bool = false) {
         for block in blocks { block.discard() }
         blocks.removeAll()
         pending.removeAll()
@@ -306,9 +306,42 @@ private final class CachedOutput {
         reading = nil
         cost = 0
         start = nil
-        promptRow = nil
-        prompt = PromptAnchor()
+        if !keepingPrompt {
+            promptRow = nil
+            prompt = PromptAnchor()
+        }
         revision &+= 1
+    }
+
+    /// Seed a standalone, memory-only sample using the same styled runs,
+    /// disclosure state and layout measurements as captured commands.
+    static func preview() -> CommandTranscript {
+        let history = CommandTranscript()
+        let start = Calendar.current.date(bySettingHour: 14, minute: 32, second: 0, of: Date())!
+        func add(_ command: String, _ seconds: Int, _ duration: Double, _ code: Int, _ runs: [CommandRun]) {
+            var capture = Capture()
+            capture.runs = runs
+            capture.widths = runs.map(\.text).joined().split(separator: "\n", omittingEmptySubsequences: false).map(\.count)
+            let id = UUID()
+            history.record(ShellActivity(id: id, command: command, elapsed: duration, code: code),
+                capture: capture, time: start.addingTimeInterval(Double(seconds)))
+        }
+        add("git status", 0, 0.04, 0, [
+            CommandRun(plain: "A  ", foreground: .ansi(2)), CommandRun(plain: "Tests/Theme.swift\n"),
+            CommandRun(plain: " M ", foreground: .ansi(1)), CommandRun(plain: "App/Terminal.swift")
+        ])
+        add("swiftlint", 3, 0.86, 1, [
+            CommandRun(plain: "12: "), CommandRun(plain: "error: ", foreground: .ansi(1)),
+            CommandRun(plain: "Unused import")
+        ])
+        add("swift build", 8, 12.04, 0, [
+            CommandRun(plain: "[3/3] ", foreground: .ansi(8)), CommandRun(plain: "Linking ", foreground: .ansi(6)),
+            CommandRun(plain: "App\n"), CommandRun(plain: "✓ ", foreground: .ansi(2)), CommandRun(plain: "Build complete")
+        ])
+        add("swift test", 22, 0.42, 0, [
+            CommandRun(plain: "✓ ", foreground: .ansi(2)), CommandRun(plain: "12 tests passed")
+        ])
+        return history
     }
 
     func append(_ result: ShellActivity) {
