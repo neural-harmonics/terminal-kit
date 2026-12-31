@@ -23,6 +23,8 @@ import TerminalUI
     public let finder = TerminalFind()
     let commandHistory = CommandTranscript()
     public var commandHistoryEnabled: Bool { commandHistory.enabled }
+    /// The hooks available to the current shell are fixed at launch.
+    public var shellIntegrationEnabled: Bool? { connectedSession?.shellIntegration }
 
     /// Configure this pane independently of whether its view is currently mounted.
     public func configureCommandHistory(enabled: Bool, scrollback: Int, cacheLargeResults: Bool = false) {
@@ -34,7 +36,7 @@ import TerminalUI
         if enabled {
             for record in recent { history.append(record) }
         } else {
-            history.clear()
+            history.clear(keepingPrompt: true)
         }
     }
     public let agent: TerminalAgent
@@ -89,7 +91,10 @@ import TerminalUI
         onInvalidated?()
     }
     public func observePrompt(_ marker:String) {
-        if commandHistory.enabled, let shell = view as? ShellView, !shell.getTerminal().isCurrentBufferAlternate {
+        // Track only prompt geometry while disabled so live activation
+        // preserves every row of an already-displayed multiline prompt.
+        if commandHistory.enabled || marker == "A" || marker == "V;A",
+           let shell = view as? ShellView, !shell.getTerminal().isCurrentBufferAlternate {
             commandHistory.observe(marker, view: shell, replaying: replaying)
         }
         guard daemonReadiness == nil else { return }

@@ -37,7 +37,7 @@ private struct InlineCommands: ViewModifier {
                 .offset(y: show ? offset : 0)
                 .overlay(alignment: .top) {
                     if show {
-                        HistorySurface(link: link, style: style, revision: transcript.revision, focus: focus)
+                        HistorySurface(history: transcript, link: link, style: style, revision: transcript.revision, focus: focus)
                             .frame(height: height - promptHeight)
                             .overlay(alignment: .bottom) { Divider() }
                     }
@@ -88,8 +88,23 @@ private struct InlineCommands: ViewModifier {
     }
 }
 
+/// A self-contained history surface for appearance editors. It has no
+/// connection, agent, cache, command execution or clipboard access.
+@MainActor public struct InlineCommandPreview: View {
+    @StateObject private var history = CommandTranscript.preview()
+    private let style: PaneStyle
+
+    public init(style: PaneStyle) { self.style = style }
+
+    public var body: some View {
+        HistorySurface(history: history, link: nil, style: style, revision: history.revision, focus: {})
+            .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
 private struct HistorySurface: NSViewRepresentable {
-    let link: ShellConnection
+    let history: CommandTranscript
+    let link: ShellConnection?
     let style: PaneStyle
     let revision: Int
     let focus: () -> Void
@@ -102,12 +117,13 @@ private struct HistorySurface: NSViewRepresentable {
 }
 
 private struct CommandHeading: View {
-    @ObservedObject var link: ShellConnection
-    @ObservedObject var agent: TerminalAgent
+    let history: CommandTranscript
+    let link: ShellConnection?
     let block: CommandTranscript.Block
     let style: PaneStyle
     let open: Bool
     let pinned: Bool
+    let compact: Bool
     let toggle: () -> Void
     let focus: () -> Void
     @State private var hovered = false
@@ -115,9 +131,6 @@ private struct CommandHeading: View {
     private var result: ShellActivity { block.result }
     private var time: Date? { block.time }
     private var foreground: Color { Color(nsColor: ShellPalette.color(style.palette.foreground)) }
-    private var busy: Bool { agent.running || agent.paused }
-    private var canRun: Bool { link.hasControl && link.promptReady && !busy }
-
     var body: some View {
         HStack(spacing: 8) {
             Button(action: toggle) {
@@ -148,7 +161,7 @@ private struct CommandHeading: View {
                 .allowsHitTesting(hovered)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
-                    if !open {
+                    if !open && !compact {
                         Text(block.widths.count == 1 ? "1 line" : "\(block.widths.count) lines")
                             .foregroundStyle(.secondary)
                     }
@@ -167,6 +180,7 @@ private struct CommandHeading: View {
         }
         .padding(.horizontal, 6).padding(.vertical, 1)
         .background(Color(nsColor: ShellPalette.color(style.palette.background)))
+        .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .contextMenu { actions }
     }
@@ -174,7 +188,7 @@ private struct CommandHeading: View {
     private var timing: some View {
         HStack(spacing: 12) {
             if let elapsed = result.elapsed { Text(String(format: "%.2fs", elapsed)) }
-            if let time {
+            if !compact, let time {
                 Divider().frame(height: 13)
                 Text(time, format: Date.VerbatimFormatStyle(
                     format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
@@ -184,6 +198,31 @@ private struct CommandHeading: View {
     }
 
     @ViewBuilder private var actions: some View {
+        if let link {
+            LiveCommandActions(link: link, agent: link.agent, block: block, focus: focus)
+        } else {
+            Group {
+                Button("Explain", systemImage: "sparkles") {}
+                Button("Copy", systemImage: "doc.on.doc") {}
+                Button("Run again", systemImage: "arrow.clockwise") {}
+            }.disabled(true)
+        }
+        Divider()
+        Button("Collapse All") { history.setAll(open: false) }
+        Button("Expand All") { history.setAll(open: true) }
+    }
+}
+
+private struct LiveCommandActions: View {
+    @ObservedObject var link: ShellConnection
+    @ObservedObject var agent: TerminalAgent
+    let block: CommandTranscript.Block
+    let focus: () -> Void
+    private var result: ShellActivity { block.result }
+    private var busy: Bool { agent.running || agent.paused }
+    private var canRun: Bool { link.hasControl && link.promptReady && !busy }
+
+    var body: some View {
         Button("Explain", systemImage: "sparkles") {
             Task {
                 guard let runs = await block.load() else { NSSound.beep(); return }
@@ -205,9 +244,6 @@ private struct CommandHeading: View {
             focus()
             link.send(source: view, data: Array(data)[...])
         }.disabled(!canRun)
-        Divider()
-        Button("Collapse All") { link.commandHistory.setAll(open: false) }
-        Button("Expand All") { link.commandHistory.setAll(open: true) }
     }
 }
 
@@ -242,7 +278,7 @@ private final class HistoryView: NSView {
     private var measured = [UUID: CGFloat]()
     private var columns = 0
     private var rebuilding = false
-    private var wheel: Any?
+    private var eventMonitor: Any?
     private weak var nativeScroller: NSScroller?
     private var scrollTarget: UUID?
     private var previousSize = CGSize.zero
@@ -265,6 +301,11 @@ private final class HistoryView: NSView {
         jump.identifier = .init("history-latest")
         jump.toolTip = "Jump to the latest command"
         addSubview(jump)
+        // AppKit can switch from overlay to legacy scrollers after mounting.
+        // The clip width then changes without resizing the history surface.
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(clipResized),
+            name: NSView.frameDidChangeNotification, object: scroll.contentView)
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
             name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -272,26 +313,40 @@ private final class HistoryView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func update(_ value: HistorySurface) {
-        let changed = source?.link !== value.link || source?.revision != value.revision || source?.style != value.style
-        if source?.link !== value.link || source?.style != value.style {
+        let changed = source?.history !== value.history || source?.revision != value.revision || source?.style != value.style
+        if source?.history !== value.history || source?.style != value.style {
             measured.removeAll()
             discardViews()
         }
         source = value
         document.focus = value.focus
-        if let shell = value.link.view {
+        if let shell = value.link?.view {
             let bar = shell.subviews.compactMap { $0 as? NSScroller }.first
             if nativeScroller !== bar {
                 nativeScroller?.alphaValue = 1
                 nativeScroller = bar
             }
             bar?.alphaValue = 0
-            if wheel == nil {
-                // Wheel gestures over the editable prompt belong to history too.
-                wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                    guard let self, let window, event.window === window, let shell = source?.link.view,
-                        shell.window === window, !isHiddenOrHasHiddenAncestor,
-                        let hit = window.contentView?.hitTest(event.locationInWindow),
+            if eventMonitor == nil {
+                let events: NSEvent.EventTypeMask = [.scrollWheel, .cursorUpdate, .mouseMoved, .mouseEntered, .mouseExited]
+                eventMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+                    guard let self, let window, event.window === window, let shell = source?.link?.view,
+                        shell.window === window, !isHiddenOrHasHiddenAncestor else { return event }
+                    if event.type != .scrollWheel {
+                        guard pointerOverHeading else { return event }
+                        if event.type == .cursorUpdate {
+                            NSCursor.arrow.set()
+                            return nil
+                        }
+                        // The text beneath a sticky heading can set its I-beam
+                        // during mouse dispatch. Recheck after it finishes.
+                        DispatchQueue.main.async { [weak self] in
+                            if self?.pointerOverHeading == true { NSCursor.arrow.set() }
+                        }
+                        return event
+                    }
+                    // Wheel gestures over the editable prompt belong to history too.
+                    guard let hit = window.contentView?.hitTest(event.locationInWindow),
                         hit === shell || hit.isDescendant(of: shell) else { return event }
                     scroll.scrollWheel(with: event)
                     return nil
@@ -301,9 +356,17 @@ private final class HistoryView: NSView {
         if changed { rebuild() }
     }
 
+    private var pointerOverHeading: Bool {
+        guard let window, window.isKeyWindow else { return false }
+        let point = window.mouseLocationOutsideOfEventStream
+        guard bounds.contains(convert(point, from: nil)),
+            let hit = window.contentView?.hitTest(point) else { return false }
+        return headings.values.contains { hit === $0 || hit.isDescendant(of: $0) }
+    }
+
     func detach() {
-        if let wheel { NSEvent.removeMonitor(wheel) }
-        wheel = nil
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+        eventMonitor = nil
         nativeScroller?.alphaValue = 1
         nativeScroller = nil
         source = nil
@@ -318,18 +381,23 @@ private final class HistoryView: NSView {
         outputs.removeAll()
     }
 
+    @objc private func clipResized() {
+        if !rebuilding && document.frame.width != scroll.contentSize.width { needsLayout = true }
+    }
+
     override func layout() {
         super.layout()
-        if previousSize != bounds.size { rebuild() }
+        if previousSize != bounds.size || document.frame.width != scroll.contentSize.width { rebuild() }
     }
 
     private func rebuild() {
         guard let source, !rebuilding, bounds.width > 0, bounds.height > 0 else { return }
         rebuilding = true
         previousSize = bounds.size
-        let history = source.link.commandHistory
+        let history = source.history
         let anchor = history.reading
         scroll.frame = bounds
+        scroll.tile()
         scroll.backgroundColor = ShellPalette.color(source.style.palette.background)
         jump.frame = CGRect(x: max(0, bounds.width - 110), y: max(0, bounds.height - 38), width: 88, height: 25)
         let font = source.style.profile.font
@@ -425,7 +493,7 @@ private final class HistoryView: NSView {
     private func render(refresh: Bool) {
         guard let source, !rows.isEmpty else { return }
         var rect = scroll.contentView.bounds
-        let history = source.link.commandHistory
+        let history = source.history
         var low = 0
         var high = rows.count
         while low < high {
@@ -454,6 +522,7 @@ private final class HistoryView: NSView {
                     height: row.height - headingHeight - outputTop - outputBottom)
                 if outputs[id] == nil {
                     let output = CommandOutput(block: block, style: source.style, frame: frame, lineHeight: lineHeight)
+                    output.isSelectable = source.link != nil
                     document.addSubview(output, positioned: .below, relativeTo: nil)
                     outputs[id] = output
                 }
@@ -463,8 +532,9 @@ private final class HistoryView: NSView {
             }
             let pinned = row.top < rect.minY && row.height > headingHeight
             if refresh || headings[id]?.rootView.pinned != pinned {
-                let heading = CommandHeading(link: source.link, agent: source.link.agent, block: block,
-                    style: source.style, open: block.open, pinned: pinned, toggle: { [weak self] in
+                let heading = CommandHeading(history: history, link: source.link, block: block,
+                    style: source.style, open: block.open, pinned: pinned,
+                    compact: headerFrame.width < 360, toggle: { [weak self] in
                         if !block.open { self?.scrollTarget = id }
                         history.toggle(block)
                         self?.source?.focus()

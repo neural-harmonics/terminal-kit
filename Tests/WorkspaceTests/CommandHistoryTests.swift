@@ -3,6 +3,21 @@ import TerminalKit
 import XCTest
 
 final class CommandHistoryTests: XCTestCase {
+    @MainActor func testSampleUsesIndependentStyledBlocksWithoutCaching() async throws {
+        let sample = CommandTranscript.preview()
+        let other = CommandTranscript.preview()
+        XCTAssertEqual(sample.blocks.map(\.result.code), [0, 1, 0, 0])
+        XCTAssertTrue(sample.blocks.allSatisfy { $0.time != nil && $0.open && !$0.cached })
+        XCTAssertTrue(sample.blocks[1].memory?.contains { $0.foreground == .ansi(1) } == true)
+        for block in sample.blocks {
+            let text = try XCTUnwrap(block.memory).map(\.text).joined()
+            XCTAssertEqual(text.split(separator: "\n").map(\.count), block.widths)
+        }
+        sample.toggle(sample.blocks[0])
+        XCTAssertFalse(sample.blocks[0].open)
+        XCTAssertTrue(other.blocks[0].open)
+    }
+
     func testPromptRedrawsDoNotAccumulateRowsDuringResize() {
         var prompt = CommandTranscript.PromptAnchor(row: 54, columns: 110, rows: 31)
         XCTAssertEqual(prompt.start(top: 25, caret: 30, columns: 110, rows: 31, editing: false), 29)
