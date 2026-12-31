@@ -21,6 +21,22 @@ import TerminalUI
         if !showAgent, let view { view.window?.makeFirstResponder(view) }
     }
     public let finder = TerminalFind()
+    let commandHistory = CommandTranscript()
+    public var commandHistoryEnabled: Bool { commandHistory.enabled }
+
+    /// Configure this pane independently of whether its view is currently mounted.
+    public func configureCommandHistory(enabled: Bool, scrollback: Int, cacheLargeResults: Bool = false) {
+        let history = commandHistory
+        history.lineLimit = max(1, scrollback)
+        history.setCaching(enabled && cacheLargeResults)
+        guard history.enabled != enabled else { return }
+        history.enabled = enabled
+        if enabled {
+            for record in recent { history.append(record) }
+        } else {
+            history.clear()
+        }
+    }
     public let agent: TerminalAgent
     public override init() { agent = TerminalAgent(); super.init() }
     public init(registry: ProviderRegistry) { agent = TerminalAgent(registry: registry); super.init() }
@@ -73,6 +89,9 @@ import TerminalUI
         onInvalidated?()
     }
     public func observePrompt(_ marker:String) {
+        if commandHistory.enabled, let shell = view as? ShellView, !shell.getTerminal().isCurrentBufferAlternate {
+            commandHistory.observe(marker, view: shell, replaying: replaying)
+        }
         guard daemonReadiness == nil else { return }
         if marker == "B" { tracksPrompt = true; legacyCommand = nil }
         legacyPrompt = marker == "B"
@@ -203,6 +222,7 @@ import TerminalUI
 
     public func disconnect() {
         finishReplay()
+        commandHistory.clear()
         invalidateControl()
         daemonReadiness = nil
         epoch = nil
@@ -255,6 +275,7 @@ import TerminalUI
             if packet.kind == "past" || (packet.kind == "activity" && activity.started != nil && value.code != nil) {
                 var record = value
                 record.id = record.id ?? UUID()
+                commandHistory.receive(record, replay: packet.kind == "past")
                 recent = Array((recent + [record]).suffix(24))
                 expandedBlocks.formIntersection(recent.compactMap(\.id))
                 if packet.kind == "activity", let id = record.id { expandedBlocks.insert(id) }
@@ -296,6 +317,7 @@ import TerminalUI
             issue = packet.status ?? "Replay expired"
             finishReplay()
         case "exit":
+            commandHistory.clear()
             status = "Finished (\(packet.value))"
             if !restarting { onExit?() }
         case "delta":
