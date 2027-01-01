@@ -66,6 +66,7 @@ public struct TerminalPaneState: Codable, Equatable {
     public var profile: UUID?
     public var zoom = 0
     public var agentLayout: TerminalAgentLayout?
+    public var displayName: String?
 }
 
 public struct TerminalLayout: Codable, Identifiable, Equatable {

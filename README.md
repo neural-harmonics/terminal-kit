@@ -42,6 +42,16 @@ python3 -B Tests/headless.py
 
 The headless test uses a temporary home and checks two controllers, detached output, reattachment and process exit. Pass the installed TerminalDaemon path as the first argument to exercise a host build.
 
+## Background session activity
+
+Keep one `SessionActivityFeed` on the existing workspace owner. Call `observe` with the current record and `forget` on removal. A host that already watches a remote socket can forward `sessionActivity` via `receive` instead. Pass the hidden pane IDs to `setHidden` on window and navigation changes. Use `setNeedsInput` for confirmed agent decisions and `activity(for:)` for presentation. This feed never acquires control, starts a shell, reconnects SSH or stops a process.
+
+The authenticated `status/1` handshake sends a snapshot and changes over the existing daemon socket. The optional payload carries state, a recognized executable name, a working directory and timing or exit metadata when available. It excludes arguments, prompt contents, screen data and input. Older snapshots can report an unknown activity. Existing control and preview clients keep their protocols. Pane display names are optional in saved layouts.
+
+Shell hooks report command boundaries. Local prompt transitions check direct child processes and subscribe to exit events. Detached descendants, jobs on another computer and programs that bypass shell hooks may be unobservable. A local SSH client does not prove remote command state. A possible authentication prompt suppresses activity details and live previews. Treat this heuristic as a reminder only. Never infer inactivity from silence. Monitoring and delayed notifications require a running host app.
+
+Run `swift test`, then `python3 -B Tests/headless.py` and `python3 -B Tests/background_activity.py .build/debug/TerminalDaemon 120` on macOS. The last probe measures the CPU and RSS of six isolated daemons, observes status traffic and checks that each shell still accepts input.
+
 ## License
 
 Terminal Kit is licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`). SwiftTerm and other third-party dependencies retain their own licenses.

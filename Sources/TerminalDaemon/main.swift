@@ -146,7 +146,7 @@ func broadcastStatus() {
   for peer in peers.values {
     peer.send(
       Packet(
-        kind: "state", requestID: control.epoch, status: currentStatus(),
+        kind: "state", requestID: peer.statusOnly ? nil : control.epoch, status: currentStatus(),
         sshConnection: currentSSHConnection()))
   }
 }
@@ -191,7 +191,7 @@ while true {
         terminal.schedulePublish()
       } else {
         peer.send(
-          Packet(kind: "snapshot", status: currentStatus(), sshConnection: currentSSHConnection()))
+          terminal.activityPacket(kind: "snapshot"))
       }
     }
     while let packet = try? Wire.readPacket(fd) {

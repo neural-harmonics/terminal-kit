@@ -26,6 +26,7 @@ public struct TerminalPacket: Codable, Sendable {
     public var terminalCursor: TerminalCursor?
     public var agentRequestID: UUID?
     public var shellActivity: ShellActivity?
+    public var sessionActivity: SessionActivity?
     public var shellPrompt: Bool?
     public var terminalReadiness: TerminalReadiness?
     public var delta: TerminalDelta? = nil

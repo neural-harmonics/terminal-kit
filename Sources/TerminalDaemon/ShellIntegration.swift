@@ -154,7 +154,9 @@ final class ShellIntegration {
             publish()
         }
     }
+    private(set) var revision: UInt64 = 0
     private func publish() {
+        revision &+= 1
         for peer in peers.values where !peer.preview && !peer.statusOnly {
             peer.send(Packet(kind:"activity",shellActivity:activity))
         }

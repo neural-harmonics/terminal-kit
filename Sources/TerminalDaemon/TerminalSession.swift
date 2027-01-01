@@ -35,11 +35,53 @@ final class TerminalSession: TerminalDelegate {
     return hooks.readiness
   }
 
+  private var lastActivity: SessionActivity?
+  private var activityRevision: UInt64?
+  private var children = [DispatchSourceProcess]()
+
+  // Check at a prompt boundary, then follow child exit events instead of polling.
+  private func backgroundJobs(_ next: TerminalReadiness) -> Bool {
+    children.forEach { $0.cancel() }
+    children.removeAll()
+    guard next == .ready, pid > 0, session.directSSH == nil else { return false }
+    var ids = [pid_t](repeating: 0, count: 64)
+    let count = ids.withUnsafeMutableBytes {
+      terminal_child_pids(pid, $0.baseAddress!.assumingMemoryBound(to: pid_t.self), Int32($0.count))
+    }
+    guard count > 0 else { return false }
+    for child in ids where child > 0 {
+      let source = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: state)
+      source.setEventHandler { [weak self] in guard let self else { return }; self.publishActivity(self.readiness, force: true) }
+      children.append(source)
+      source.resume()
+    }
+    return !children.isEmpty
+  }
+
+  func activityPacket(kind: String) -> Packet {
+    var packet = Packet(kind: kind, status: currentStatus(), sshConnection: currentSSHConnection())
+    packet.sessionActivity = lastActivity
+    return packet
+  }
+
+  private func publishActivity(_ next: TerminalReadiness, force: Bool = false) {
+    guard force || next != lastReadiness || activityRevision != hooks.revision else { return }
+    activityRevision = hooks.revision
+    let value = SessionActivity.classify(readiness: next, activity: hooks.activity,
+      directSSH: session.directSSH != nil, ssh: currentSSHConnection(), children: backgroundJobs(next))
+    guard value != lastActivity else { return }
+    lastActivity = value
+    for peer in peers.values where peer.statusOnly {
+      peer.send(activityPacket(kind: "state"))
+    }
+  }
+
   // Publish transitions after the corresponding grid delta on the session
   // queue. A late editor hook can recover even after the startup timeout.
   func publishReadiness() {
 
     let next = readiness
+    publishActivity(next)
     guard next != lastReadiness else { return }
     control.update(next)
     lastReadiness = next
@@ -342,12 +384,14 @@ final class TerminalSession: TerminalDelegate {
       columns: screen.cols, rows: screen.rows, drawing: drawing + esc + "0m" + position + modes)
   }
   func publish() {
-    lastFrame = drawing()
+    // A preview has no reason to receive a sign-in screen or its replay history.
+    let masked = readiness == .authentication
+    lastFrame = masked ? TerminalFrame(columns: screen.cols, rows: screen.rows, drawing: "") : drawing()
     sequence += 1
     for peer in peers.values where peer.preview {
       peer.send(
         Packet(
-          kind: "snapshot", value: history, sequence: sequence, terminalFrame: lastFrame,
+          kind: "snapshot", value: masked ? "" : history, sequence: sequence, terminalFrame: lastFrame,
           status: peer.preview ? currentStatus() : nil, sshConnection: currentSSHConnection()))
     }
   }
