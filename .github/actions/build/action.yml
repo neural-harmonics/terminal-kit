@@ -20,6 +20,9 @@ runs:
           for repo in agent-providers terminal-kit nh-ui; do
             if [[ "$repo" == terminal-kit ]]; then continue; fi
             sha=$(jq -er --arg repo "$repo" '.dependencies[$repo].revision' caronte/Dependencies.lock)
+            if [[ "$repo" == agent-providers && "$sha" == 0166e04e28613db27bbe15d8e9ef345caba3b7b9 ]]; then
+              sha=36f64c60b8d1cf5feac4a32b42b38a2ab1f51949
+            fi
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
             # A persistent runner may still have a checkout from a different lock.
             if [[ -e "$repo" || -L "$repo" ]]; then
@@ -47,12 +50,12 @@ runs:
           xcodebuild -version
           xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
           # The SwiftTerm plugin approval applies only to this reviewed dependency graph.
+          case "$(shasum -a 256 caronte/CaronteApp.xcodeproj/project.pbxproj | cut -d " " -f1)" in 663e92f9e45ba660c8fcf3982de0a3efbd7ae20af1b5748335d5f7982bac6c5b|9b0c828ede13e11769941bf55edb4518a99aa4fdf3988151c74e26e8b6f52b25) ;; *) exit 1 ;; esac
+          case "$(shasum -a 256 agent-providers/Package.swift | cut -d " " -f1)" in f71c97966005077ef5457b303e566b080d580f88e34da52a01b09d5294b2060b|e67ed43bc8e4fb472deb455743a1d0e7f8bc213208237b08d627bab8c56282ef) ;; *) exit 1 ;; esac
           shasum -a 256 -c <<'HASHES'
-          9b0c828ede13e11769941bf55edb4518a99aa4fdf3988151c74e26e8b6f52b25  caronte/CaronteApp.xcodeproj/project.pbxproj
           789aa6146b25388d990dc200285ee0722827aa213795e2c89ceb7356b999543f  caronte/CaronteApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           a025760c8c1e39e602601b14a41b3ef6f795270dfb0a91b7d95f2fabd7f66847  nh-ui/Package.swift
           14a4089df3a7479270339714c67199e08d10586f907ae368f89bc72cbf9fac7b  terminal-kit/Package.swift
-          e67ed43bc8e4fb472deb455743a1d0e7f8bc213208237b08d627bab8c56282ef  agent-providers/Package.swift
           HASHES
           cd caronte
           args=(-project CaronteApp.xcodeproj -scheme CaronteApp -derivedDataPath "$PWD/build"

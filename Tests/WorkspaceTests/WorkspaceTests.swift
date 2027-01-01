@@ -29,7 +29,7 @@ final class WorkspaceTests: XCTestCase {
         a.link.agent.modelID = "fixture"
         a.link.agent.provider = "Claude"
         XCTAssertEqual(a.link.agent.modelID, "")
-        XCTAssertEqual(b.link.agent.provider, "Codex")
+        XCTAssertTrue(b.link.agent.provider.isEmpty)
         XCTAssertNotEqual(a.link.lease, b.link.lease)
         XCTAssertEqual(TerminalTool.allCases.count, 8)
         XCTAssertThrowsError(try TerminalOperation.parse(["name":"terminal_status", "arguments":["pane":"other"]]))

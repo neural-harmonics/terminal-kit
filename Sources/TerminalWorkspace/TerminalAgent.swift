@@ -112,7 +112,32 @@ extension ShellConnection {
     }
 }
 
+/// A host can route a single turn through its own supervised transport.
+/// The MCP helper and its per-pane capability must remain on this Mac.
+public struct TerminalAgentTurn: Sendable {
+    public let provider: String
+    public let model: String
+    public let session: UUID
+    public let prompt: String
+    public let helper: URL
+    public let environment: [String:String]
+    public let started: @Sendable () -> Void
+}
+
 @MainActor public final class TerminalAgent:ObservableObject {
+    public typealias HostReply = @Sendable (TerminalAgentTurn, Process) throws -> Data
+    @Published public private(set) var executionHost: String?
+    private var hostReply: HostReply?
+
+    public func selectExecutionHost(_ id: String?, reply: HostReply?) {
+        guard id != executionHost, (id == nil) == (reply == nil), activity == nil else { return }
+        endSession()
+        modelID = ""
+        effort = nil
+        hostReply = reply
+        executionHost = id
+    }
+
     public let registry: ProviderRegistry
     public init(registry: ProviderRegistry = .shared) { self.registry = registry }
 
@@ -166,10 +191,22 @@ extension ShellConnection {
         }
     }
 
-    @Published public var provider = "Codex" {
+    public var providerChoices: [String] {
+        var names = registry.names
+        if let index = names.firstIndex(of: "NHAgent") {
+            let builtIn = names.remove(at: index)
+            names.insert(builtIn, at: 0)
+        }
+        return names
+    }
+
+    @Published public var provider = "" {
         didSet {
             guard provider != oldValue else { return }
-            endSession()
+            // Explain can attach context before the first provider is chosen.
+            if oldValue.isEmpty { status = "" } else { endSession() }
+            executionHost = nil
+            hostReply = nil
             modelID = ""
             effort = nil
         }
@@ -199,7 +236,7 @@ extension ShellConnection {
     public var working:Bool { activity == .working }
     public var hasSession:Bool {
         activity != nil || !entries.isEmpty || !request.isEmpty || attachment != nil ||
-            !permissions.isEmpty || stepsLeft == nil || provider != "Codex" || !modelID.isEmpty || effort != nil
+            !permissions.isEmpty || stepsLeft == nil || !provider.isEmpty || !modelID.isEmpty || effort != nil
     }
     public var now:() -> ContinuousClock.Instant = { .now }
     private var timeLeft = timeAllowance
@@ -212,6 +249,7 @@ extension ShellConnection {
     private var terminalEvent:CheckedContinuation<Void,Never>?
     private var process:Process?
     private var job:Task<Void,Never>?
+    private var conversation = UUID()
     private var token = UUID()
     // Bind the takeover popover to this request, even if the next one starts immediately.
     var controlID: UUID? { running ? token : nil }
@@ -240,6 +278,7 @@ extension ShellConnection {
 
     public func endSession() {
         cancel()
+        conversation = UUID()
         stepsLeft = Self.stepAllowance
         restartOffer = nil
         revokeAll()
@@ -438,6 +477,10 @@ extension ShellConnection {
 
     public func run(_ link:ShellConnection,path:String?) {
         guard !running, restartOffer == nil, link.agent === self else { return }
+        guard !provider.isEmpty else {
+            status = "Choose an agent before sending."
+            return
+        }
         guard link.canAutomate else {
             endSession()
             status = "Connect the pane first."
@@ -501,8 +544,14 @@ extension ShellConnection {
                 }
                 let helper = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("TerminalTools")
                 let invocation = TerminalRequest(provider: provider, executable: path, model: model.isEmpty ? nil : model,
-                    effort: effort, prompt: prompt, helper: helper, environment: environment, registry: registry)
-                let worker = Task.detached { try invocation.reply(process: child, onStart: started) }
+                    effort: effort, prompt: prompt, helper: helper, environment: environment, registry: registry, session: conversation)
+                let custom = hostReply
+                let turn = TerminalAgentTurn(provider: provider, model: model, session: conversation, prompt: prompt,
+                    helper: helper, environment: environment, started: started)
+                let worker = Task.detached {
+                    if let custom { return try custom(turn, child) }
+                    return try invocation.reply(process: child, onStart: started)
+                }
                 let data = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try check(link,lease:lease,runID:runID)
                 guard !calling else { throw RemoteFailure("Provider disconnected during a terminal operation. Check the pane before continuing.") }
