@@ -144,12 +144,28 @@ public struct TerminalAgentBar: View {
 
     private var header:some View {
         HStack(spacing:8) {
-            Button { choosing.toggle() } label: {
-                Label(agent.provider,systemImage:"sparkles").font(.headline).fixedSize()
-            }.popover(isPresented:$choosing) {
-                options()
-            }.disabled(agent.running || agent.paused || agent.restartOffer != nil || stopping)
-                .help("Terminal Agent provider, model and thinking")
+            if agent.provider.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    Label("Terminal Agent", systemImage: "sparkles").fixedSize()
+                    Label("Agent", systemImage: "sparkles").fixedSize()
+                    Label("Terminal Agent", systemImage: "sparkles").labelStyle(.iconOnly)
+                }.font(.headline)
+            } else {
+                Button { choosing.toggle() } label: {
+                    Label(agent.provider,systemImage:"sparkles").font(.headline).fixedSize()
+                }.popover(isPresented:$choosing) {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        options()
+                        Button("Done") { choosing = false }
+                            .buttonStyle(.borderedProminent)
+                            #if DEBUG
+                            .background(TerminalActionMarker(identifier: "terminal-agent-options-done"))
+                            #endif
+                            .padding([.horizontal, .bottom])
+                    }
+                }.disabled(agent.running || agent.paused || agent.restartOffer != nil || stopping)
+                    .help("Terminal Agent provider, model and thinking")
+            }
             let state = link.readiness
             if agent.working {
                 style.working()
@@ -184,7 +200,7 @@ public struct TerminalAgentBar: View {
                     ViewThatFits(in:.horizontal) {
                         Text("Session permissions").fixedSize()
                         Text("Permissions").fixedSize()
-                        EmptyView()
+                        Color.clear.frame(width: 0, height: 0)
                     }
                     if !agent.permissions.isEmpty { Text(String(agent.permissions.count)).monospacedDigit() }
                 }
@@ -218,7 +234,14 @@ public struct TerminalAgentBar: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment:.leading,spacing:8) {
-                    if agent.entries.isEmpty && agent.restartOffer == nil {
+                    if agent.provider.isEmpty && agent.restartOffer == nil {
+                        Text("Choose an agent").font(.headline)
+                        ViewThatFits(in: .horizontal) {
+                            HStack { providerButtons }.fixedSize()
+                            HStack(spacing: 4) { providerButtons }.controlSize(.small).fixedSize()
+                            VStack(alignment: .leading) { providerButtons }
+                        }.buttonStyle(.bordered).disabled(stopping)
+                    } else if agent.entries.isEmpty && agent.restartOffer == nil {
                         Text("Ask a question or attach a selection or command with Explain. Shell access requires your permission.")
                             .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
@@ -248,7 +271,9 @@ public struct TerminalAgentBar: View {
                     Color.clear.frame(height:1).id("end")
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,8)
             }
-            .onChange(of:agent.entries.last?.id,initial:true) { _,_ in proxy.scrollTo("end",anchor:.bottom) }
+            .onChange(of:agent.entries.last?.id,initial:true) { _,_ in
+                if !agent.provider.isEmpty { proxy.scrollTo("end",anchor:.bottom) }
+            }
             .onChange(of:agent.proposal?.id) { _,next in if next != nil { proxy.scrollTo("end",anchor:.bottom) } }
             .onChange(of:agent.limitRequest?.id) { _,next in if next != nil { proxy.scrollTo("end",anchor:.bottom) } }
             .onChange(of:agent.restartOffer?.id) { _,next in if next != nil { proxy.scrollTo("end",anchor:.bottom) } }
@@ -343,8 +368,20 @@ public struct TerminalAgentBar: View {
             .id(proposal.id)
     }
 
+    private var providerButtons: some View {
+        ForEach(agent.providerChoices, id: \.self) { name in
+            Button(name) {
+                agent.provider = name
+                choosing = true
+            }
+                #if DEBUG
+                .background(TerminalActionMarker(identifier: "terminal-agent-choose-" + name))
+                #endif
+        }
+    }
+
     private func send() {
-        guard !agent.running else { return }
+        guard !agent.running, !agent.provider.isEmpty else { return }
         agent.run(link,path:path(agent.provider))
     }
 
@@ -395,7 +432,7 @@ public struct TerminalAgentBar: View {
                     }
                 }
                 HStack(alignment:.bottom) {
-                    TextField("Ask "+agent.provider+"…",text:$agent.request,axis:.vertical)
+                    TextField(agent.provider.isEmpty ? "Ask a question…" : "Ask "+agent.provider+"…",text:$agent.request,axis:.vertical)
                         .textFieldStyle(.plain).font(style.font).lineLimit(1...4)
                         .focused($composing).onSubmit(send).padding(.vertical,4)
                         .padding(.horizontal,9).frame(maxWidth:.infinity,minHeight:27,alignment:.leading)
@@ -403,7 +440,7 @@ public struct TerminalAgentBar: View {
                         .overlay { RoundedRectangle(cornerRadius:6).strokeBorder(composing ? style.accent : style.rim,lineWidth:composing ? 2 : 1).allowsHitTesting(false) }
                     Button("Send",systemImage:"arrow.up.circle.fill",action:send)
                         .labelStyle(.iconOnly).font(.title2).help("Send")
-                        .disabled(!link.hasControl || agent.request.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        .disabled(agent.provider.isEmpty || !link.hasControl || agent.request.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
             }
         }
