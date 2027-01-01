@@ -13,13 +13,14 @@ import uuid
 
 
 class Peer:
-    def __init__(self, record):
+    def __init__(self, record, mode="hello/1"):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(5)
         self.sock.connect(f'/tmp/osa-{os.getuid()}/{record["id"]}')
         self.generation = 0
-        self.send("hello/1", record["id"] + record["secret"])
-        assert self.receive()["kind"] == "snapshot"
+        self.send(mode, record["id"] + record["secret"])
+        self.snapshot = self.receive()
+        assert self.snapshot["kind"] == "snapshot"
 
     def send(self, kind, value=""):
         payload = json.dumps(dict(kind=kind, value=value, generation=self.generation, sequence=0)).encode()
@@ -50,7 +51,8 @@ def exercise(daemon):
     with tempfile.TemporaryDirectory() as root:
         record = dict(id=str(uuid.uuid4()).upper(), secret=uuid.uuid4().hex, title="Disposable",
                       folder=root, provider="Shell", terminalMode=True, standaloneShell=True,
-                      executable="/bin/bash", startupCommand="echo READY; read reply; echo \"$reply\" > result")
+                      executable="/bin/bash", startupCommand="echo READY; read reply; echo \"$reply\" > result; "
+                                     "printf 'Password: '; read -s discarded")
         child = subprocess.Popen([daemon], stdin=subprocess.PIPE,
                                  env=dict(os.environ, HOME=root, CFFIXED_USER_HOME=root, TERMINAL_KIT_RECORDS=root))
         try:
@@ -60,6 +62,11 @@ def exercise(daemon):
                 if Path(root, record["id"]).exists():
                     break
                 time.sleep(0.025)
+            watcher = Peer(record, "status/1")
+            state = watcher.snapshot
+            assert state["sessionActivity"]["kind"] == "interactive"
+            assert not state["value"] and not {"requestID", "shellActivity", "terminalFrame", "delta"} & state.keys()
+            assert "READY" not in json.dumps(state) and record["secret"] not in json.dumps(state)
             a = Peer(record)
             a.send("claim")
             a.until("control")
@@ -75,8 +82,19 @@ def exercise(daemon):
             c.send("claim")
             assert b"READY" in c.until("control")
             c.type_line("right")
+            prompt = watcher.receive()
+            assert prompt["sessionActivity"] == {"kind": "possibleSignIn", "live": True}
+            assert not prompt["value"] and "Password" not in json.dumps(prompt)
+            preview = Peer(record, "preview/1")
+            assert not preview.snapshot["value"] and not preview.snapshot["terminalFrame"]["drawing"]
+            preview.sock.close()
+            print("PASS simulated sign-in hides prompt, activity details and the preview buffer")
+            c.type_line("")
             c.until("exit")
             c.sock.close()
+            watcher.until("exit")
+            watcher.sock.close()
+            print("PASS read-only session activity, no terminal data, no lease changes")
             assert child.wait(timeout=5) == 0
             assert Path(root, "result").read_text().strip() == "right"
             assert not Path(root, record["id"]).exists()

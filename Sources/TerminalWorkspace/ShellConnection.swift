@@ -157,6 +157,9 @@ import TerminalUI
     @Published public var expandedBlocks = Set<UUID>()
     @Published public var renderer = ""
     @Published public var dimensions = ""
+    // SwiftUI publication is deferred. A rapid A → B → A layout change must still
+    // send the second A even when the published dimensions have not caught up.
+    private var requestedDimensions = ""
     @Published public var issue = ""
     private var client: TerminalClient?
     private var generation = 0
@@ -323,6 +326,7 @@ import TerminalUI
         case "control":
             if generation > 0 { invalidateControl() }
             generation = packet.generation
+            requestedDimensions = ""
             finishAgentRestartIfReady()
             if let view, !expired {
                 resize(view)
@@ -473,9 +477,12 @@ import TerminalUI
     public func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         guard !feeding, !expired, generation > 0, newCols >= 2, newRows >= 2 else { return }
         let next = "\(min(400,newCols))x\(min(160,newRows))"
-        if next != dimensions {
+        if next != requestedDimensions {
+            requestedDimensions = next
             command("resize",next)
-            DispatchQueue.main.async { self.dimensions = next }
+            DispatchQueue.main.async {
+                if self.requestedDimensions == next && self.dimensions != next { self.dimensions = next }
+            }
         }
     }
     public func send(source: TerminalView, data: ArraySlice<UInt8>) {

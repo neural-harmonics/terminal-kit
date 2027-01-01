@@ -18,3 +18,8 @@ int assistant_resize_pty(int master, int cols, int rows) {
     struct winsize size = {.ws_col = cols, .ws_row = rows};
     return ioctl(master, TIOCSWINSZ, &size);
 }
+
+#include <libproc.h>
+int terminal_child_pids(pid_t shell, pid_t *children, int bytes) {
+    return proc_listchildpids(shell, children, bytes);
+}
